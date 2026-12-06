@@ -2,6 +2,30 @@
 
 一个跨平台的音乐播放器应用，支持基于合规插件获取公开音乐信息与播放功能。
 
+## 安装和使用澜音插件开发 Skill（可复制提示词）
+
+先用 Codex 或 Claude Code 打开自己的插件工作目录（可以是空目录）。下面两段分别粘贴到助手对话框。安装需要 Node.js 22.12 或以上、npm 和网络连接。
+
+**① 安装提示词**　发给当前助手，让它执行安装并检查文件。
+
+```text
+请在当前工作目录为你自己安装澜音插件开发技能 cerumusic-plugin-dev，安装范围选当前项目。
+如果你是 Codex，执行下面这条命令。如果你是 Claude Code，把命令里的 --agent codex 换成 --agent claude-code 再执行。
+npx --yes skills add CeruMusic/CeruMusic-Plugin-Cli --skill cerumusic-plugin-dev --agent codex -y
+安装后，打开已安装的 SKILL.md，告诉我实际路径，并确认同目录下有 references/ 和 examples/。
+```
+
+**② 使用提示词**　在同一目录新开一个助手会话，粘贴下面这段。已有明确需求时，把第二行换成你的需求。
+
+```text
+使用当前项目的 cerumusic-plugin-dev 技能，带我从零做一个澜音 v3 插件。
+先问我想做什么插件、用户会在澜音哪里操作，以及我希望看到什么结果。等我回答后再选模板。
+跟我确定一个能在桌面验证的例子，然后实现、测试、构建并校验，给我生成的 JS 路径和试用步骤。
+如果我需要上线，再按我选的渠道发布，并验证用户实际下载到的文件。
+```
+
+想先跟做一个可以搜索的本地曲库，可以复制后文的具体需求。[音源示例与桌面验收](#用-ai-开发澜音插件) · [在线安装与使用教程](https://ceru.docs.shiqianjiang.cn/guide/plugins/v3/ai-development.html#skill-prompts)
+
 ## 项目简介
 
 Ceru Music 是基于 Electron 和 Vue 开发的跨平台桌面音乐播放器工具，**仅提供插件运行框架与播放功能**，不直接存储、提供任何音乐源文件。用户需通过自行选择、安装合规插件获取音乐相关数据，项目旨在为开发者提供桌面应用技术实践与学习案例，为用户提供合规的音乐播放工具框架。
@@ -280,6 +304,42 @@ CeruMuisc/
   ```
 
 > 提示：构建后的应用仅包含播放器框架，需用户自行配置合规插件方可获取音乐数据。
+
+## 用 AI 开发澜音插件
+
+`cerumusic-plugin-dev` 由插件 CLI 仓库维护。安装后，可以让助手根据需求选择官方模板，编写音源、账号、歌单导入器、侧栏页面、播放器皮肤或播放规则，并生成可在澜音中加载的 JS 文件。[查看技能源码](https://github.com/CeruMusic/CeruMusic-Plugin-Cli/tree/main/packages/cli/skills/cerumusic-plugin-dev)
+
+### 安装到自己的插件工程
+
+在你准备写插件的目录打开终端。以 Codex 为例，运行下面一行即可把技能和配套参考资料安装到当前工程。
+
+```sh
+npx skills add CeruMusic/CeruMusic-Plugin-Cli --skill cerumusic-plugin-dev --agent codex
+```
+
+想在自己的所有项目使用，可在命令末尾加 `--global`。使用 Claude Code 时把 `--agent codex` 换成 `--agent claude-code`。手动安装到 Codex 时，将 CLI 仓库的 `packages/cli/skills/cerumusic-plugin-dev/` 整个目录复制到自己工程的 `.agents/skills/` 下。
+
+### 给助手一个能验收的需求
+
+用助手打开安装技能的目录，在新会话中发送下面这段话。示例需要 Node.js 22.12 或更高版本和 npm。本地曲目示例无需账号或 API Key。
+
+```text
+使用 $cerumusic-plugin-dev，在 my-source 子目录新建一个澜音 v3 TypeScript 音源插件。
+用本地演示数据，让我在澜音搜索「晨光」能看到歌名和歌手。搜不存在的词时显示空结果。
+这版只做元数据搜索，无需联网或申请权限。请实际构建、校验，把生成的 JS 路径和桌面验证步骤给我。
+```
+
+已有插件可以直接描述要改的行为，例如「用这个技能改当前歌单导入器，保留顺序和两首同名但 ID 不同的歌，构建后告诉我怎样在导入窗口验证」。接入自己的服务时，给助手接口说明、脱敏样例和期望结果即可。
+
+如果只有一个想法，可以先说「我想做一个澜音插件，请先问我从哪里打开、输入什么、希望看见什么」。如果已经明确只想了解某个 API，可以直接用中文或英文提问。需要联网的插件可以先让助手跑通随技能安装的本地 HTTP 曲库，再按自己获准使用的接口文档替换字段。[可运行的 HTTP 请求与返回示例](https://github.com/CeruMusic/CeruMusic-Plugin-Cli/blob/main/packages/cli/skills/cerumusic-plugin-dev/references/network.md#fixture)
+
+### 在澜音里试用
+
+1. 进入生成的插件工程（示例为 `my-source`），运行 `npm run dev`，保留终端并等到 `CERU_BUILD_READY`。
+2. 在支持 v3 的澜音桌面打开 **设置 → 插件管理 → 管理设置 → 本地开发**，开启 **插件开发者模式**，点 **添加本地 JS 文件**，选择终端给出的 `dist/plugin.js`。
+3. 打开搜索页，选中新音源，搜索「晨光」。再把歌名改为「晚风」，保存后等下一次构建，搜索「晚风」验证重载。分发前在插件工程运行 `npm run build`、`npm run validate`，把校验过的 JS 交给使用者。
+
+完整教程带你从空目录创建音源、给 AI 提需求、看懂检查结果，再到桌面验收。[跟着 AI 做第一个插件](https://ceru.docs.shiqianjiang.cn/guide/plugins/v3/ai-development.html) · [v3 插件开发指南](./docs/guide/plugins/v3/index.md)
 
 ## 文档与资源
 

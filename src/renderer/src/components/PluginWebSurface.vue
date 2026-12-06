@@ -1,12 +1,13 @@
 <template>
   <div ref="home" class="plugin-web-surface">
     <iframe
-      v-if="!stopped"
+      v-if="!stopped || retainOnClose"
       ref="frame"
       :class="{ 'component-frame': session.init.viewKind === 'component' }"
       :name="'ceru-plugin-surface-' + session.sessionId"
-      :srcdoc="session.html"
-      sandbox="allow-scripts"
+      :src="session.documentUrl"
+      :srcdoc="session.documentUrl ? undefined : session.html"
+      :sandbox="session.documentUrl ? 'allow-scripts allow-same-origin' : 'allow-scripts'"
       :title="session.title"
       @load="!initSent && send('init', session.init)"
     />
@@ -17,7 +18,7 @@
       </section>
     </Teleport>
     <p v-if="failure" class="surface-error" role="alert">{{ failure }}</p>
-    <p v-else-if="stopped" class="surface-error" role="status">插件页面已关闭</p>
+    <p v-else-if="stopped && !retainOnClose" class="surface-error" role="status">插件页面已关闭</p>
   </div>
 </template>
 
@@ -30,13 +31,14 @@ import { surfaceThemeTokens, watchSurfaceTheme } from '@renderer/plugin/surfaceT
 import { computed, inject } from 'vue'
 import { skinSimulatorKey } from '@renderer/plugin/skinSimulator'
 import { regionTrackIdentity } from '@renderer/plugin/regionTrack'
-const props = defineProps<{ session: PluginWebDrawerSession; regionData?: Record<string,unknown>; positionMs?: number; playing?: boolean; skipEntryMotion?: boolean }>()
+const props = defineProps<{ session: PluginWebDrawerSession; regionData?: Record<string,unknown>; positionMs?: number; playing?: boolean; skipEntryMotion?: boolean; retainOnClose?: boolean }>()
 const emit = defineEmits<{ resize: [height: number]; mounted: [elapsed:number]; failed: [message:string]; health: [state:'warning'|'recovered'|'fallback'] }>()
 const simulator = inject(skinSimulatorKey, null)
 const hostTrack = inject(regionTrackIdentity, null)
 const previewTheme = computed(() => props.regionData && simulator?.active.value ? simulator.theme.value : null)
 const surfaceTheme = () => previewTheme.value ?? componentTheme()
 watch(previewTheme, () => { if (active) send('component-theme', surfaceTheme()) })
+const targetOrigin = computed(() => props.session.documentUrl?.split('/').slice(0, 3).join('/') ?? '*')
 const frame = ref<HTMLIFrameElement>()
 const home = ref<HTMLElement>(), destination = ref<HTMLElement>()
 const expanded = ref(false), topInset = ref(48)
@@ -84,7 +86,7 @@ function updateRegionActivity() {
 function deliverSpectrum(data: Float32Array) {
   const mount = props.session.init.mount as { kind?: string; name?: string } | undefined
   if (active && !disposed && !stopped.value && mount?.kind === 'region' && ['player.stage','player.visualizer','player.background'].includes(mount.name ?? ''))
-    frame.value?.contentWindow?.postMessage({type:'region-spectrum',generation:props.session.sessionId,data}, '*')
+    frame.value?.contentWindow?.postMessage({type:'region-spectrum',generation:props.session.sessionId,data}, targetOrigin.value)
 }
 let transitionId = 0
 let pendingTransition: { id: number; finish(): void } | undefined
@@ -132,7 +134,7 @@ watch([() => props.positionMs, () => props.playing], () => updateRegion())
 watch(failure, message => { if (message) emit('failed', message) })
 function send(type: string, data: unknown) {
   const guest = frame.value?.contentWindow
-  if (disposed || !guest) return
+  if (disposed || !guest || (stopped.value && type !== 'dispose')) return
   let payload
   if (type === 'init') {
     initSent = true
@@ -145,11 +147,13 @@ function send(type: string, data: unknown) {
       } : {})
     }
   } else payload = JSON.parse(JSON.stringify(data ?? null))
-  guest.postMessage({type, data:payload, generation:props.session.sessionId}, '*')
+  guest.postMessage({type, data:payload, generation:props.session.sessionId}, targetOrigin.value)
 }
 async function receive(event: MessageEvent) {
+  if (stopped.value || disposed) return
   if (event.source !== frame.value?.contentWindow || !event.data || typeof event.data !== 'object')
     return
+  if (props.session.documentUrl && event.origin !== targetOrigin.value) return
   const { type, data, generation } = event.data
   if (type === 'ready') {
     send('init', props.session.init)
@@ -220,7 +224,7 @@ async function receive(event: MessageEvent) {
       )
       send('state', state)
     } catch (error: any) {
-      if (!disposed) failure.value = error.message || '插件页面初始化失败'
+      if (!disposed && !stopped.value) failure.value = error.message || '插件页面初始化失败'
     }
     return
   }
@@ -274,7 +278,7 @@ onMounted(() => {
       trackVersion++
       pendingTransition?.finish()
       restoreOverlay()
-      send('dispose', {})
+      if (!props.retainOnClose) send('dispose', {})
       stopped.value = true
     } else if (active) send('state', event.state)
   })

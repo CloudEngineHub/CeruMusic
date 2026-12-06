@@ -411,6 +411,7 @@ const beginCrossfade = async () => {
       await nextTick()
       try {
         await waitForAudioReady(secondary, signal)
+        return secondary.duration
       } catch (error) {
         if (!signal.aborted)
           console.warn('[crossfade] next audio buffer failed', {
@@ -621,6 +622,7 @@ const beginCrossfade = async () => {
   try {
     localUserStore.userInfo.lastPlaySongId = nextSong.songmid as any
     localUserStore.userInfo.lastPlaySongKey = songKey(nextSong)
+    if (localUserStore.nextQueuedSong) localUserStore.consumeQueuedSong(nextSong)
   } catch {}
   try {
     if (pending.ready) globalPlayStatus.commitPrepared(pending.ready)

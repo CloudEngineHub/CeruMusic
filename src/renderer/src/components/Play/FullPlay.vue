@@ -31,11 +31,10 @@ import {
   InfoCircleIcon,
   PenBallIcon
 } from 'tdesign-icons-vue-next'
-import _ from 'lodash'
+import ScrollingText from './ScrollingText.vue'
 import { storeToRefs } from 'pinia'
 import { useSettingsStore } from '@renderer/store/Settings'
 import { useGlobalPlayStatusStore } from '@renderer/store/GlobalPlayStatus'
-import { useDlnaStore } from '@renderer/store/dlna'
 import { MessagePlugin } from '@renderer/plugin/notifications'
 
 // 全局播放模式设置
@@ -68,7 +67,6 @@ watch(
 )
 
 const settingsStore = useSettingsStore()
-const dlnaStore = useDlnaStore()
 const globalPlayStatus = useGlobalPlayStatusStore()
 const { player } = storeToRefs(globalPlayStatus)
 const lyricExtrasStore = useLyricExtrasStore()
@@ -591,11 +589,8 @@ const actualCoverImage = computed(() => {
 })
 
 const jumpTime = (e) => {
-  if (dlnaStore.currentDevice) {
-    MessagePlugin.warning('投屏模式下不支持拖拽进度')
-    return
-  }
-  if (Audio.value.audio) void seekTo(e.line.getLine().startTime / 1000).catch(console.warn)
+  if (Audio.value.audio) void seekTo(e.line.getLine().startTime / 1000)
+    .catch(error => MessagePlugin.warning('无法跳转播放位置：' + error.message))
 }
 // 窗口后台（最小化 / 隐藏到托盘 / 页面不可见）时暂停高开销动画与渲染。
 // 注意：隐藏到托盘时 document.hidden 不会变化，状态以主进程推送为准。
@@ -646,7 +641,6 @@ onBeforeUnmount(async () => {
   unsubscribeFullscreen?.()
   unsubscribeFullscreen = null
   window.removeEventListener('mousemove', resetIdleTimer)
-  window.removeEventListener('resize', debouncedCheckOverflow)
   document.removeEventListener('click', handleClickOutside)
 
   if (idleTimer) clearTimeout(idleTimer)
@@ -751,11 +745,6 @@ const lyricViewColor = computed(() => {
 //   return playSetting.getisJumpLyric ? '0' : '-25%'
 // })
 
-// --- 滚动文字逻辑 Start ---
-const titleRef = ref<HTMLElement | null>(null)
-const shouldScrollTitle = ref(false)
-const titleContentRef = ref<HTMLElement | null>(null)
-
 const songName = computed(() => {
   const info = player.value.songInfo
   if (info && 'name' in info && typeof info.name === 'string') {
@@ -764,21 +753,7 @@ const songName = computed(() => {
   return '未知歌曲'
 })
 
-const checkOverflow = async () => {
-  await nextTick()
-
-  // 检查标题
-  if (titleRef.value && titleContentRef.value) {
-    // 比较内容宽度（scrollWidth）和容器宽度（clientWidth）
-    // 为了准确测量，暂时移除滚动相关的类可能会更准，但这里我们主要看 content 的自然宽度
-    const containerWidth = titleRef.value.clientWidth
-    const contentWidth = titleContentRef.value.offsetWidth
-    shouldScrollTitle.value = contentWidth > containerWidth
-  }
-}
-
-// 监听歌曲信息变化和窗口大小变化
-watch(() => [props.songInfo, props.show], checkOverflow, { immediate: true })
+const songSubtitle = computed(() => [player.value.songInfo?.singer, player.value.songInfo?.albumName].filter(Boolean).join(' / '))
 
 // 点击外部关闭设置面板
 const floatActionRef = ref<HTMLElement | null>(null)
@@ -809,24 +784,16 @@ useBackgroundBeat(
 
 // --- 后台暂停动画逻辑 End ---
 
-// 保存 debounce 函数引用以便后续移除
-const debouncedCheckOverflow = _.debounce(checkOverflow, 200)
-
 onMounted(() => {
-  window.addEventListener('resize', debouncedCheckOverflow)
   document.addEventListener('click', handleClickOutside, true)
   window.addEventListener('keydown', handleKeyDown)
-  // 初始检查
-  setTimeout(checkOverflow, 500)
 })
 
 onUnmounted(() => {
-  window.removeEventListener('resize', debouncedCheckOverflow)
   document.removeEventListener('click', handleClickOutside, true)
   window.removeEventListener('keydown', handleKeyDown)
 })
 // removed redundant onBeforeUnmount
-// --- 滚动文字逻辑 End ---
 const skinCover = ref<string | null>(null)
 watch(() => {
   if (!props.show || simulator.active.value || !actualCoverImage.value?.startsWith('ceru-cover://')) return null
@@ -952,26 +919,8 @@ const stageContent = computed(() => stageSelected.value ? {...regionContent.valu
             </div>
             <div class="song-info-area">
               <PluginRegion name="player.songInfo" :visible="partsVisible" :content="regionContent" :position-ms="effectiveLyricTime" :playing="isAudioPlaying" surface-class="plugin-song-info">
-              <div ref="titleRef" class="song-title-large text-scroll-container">
-                <div class="text-scroll-wrapper" :class="{ 'animate-scroll': shouldScrollTitle }">
-                  <div ref="titleContentRef" class="text-scroll-item">
-                    {{ songName }}
-                  </div>
-                  <div v-if="shouldScrollTitle" class="text-scroll-item">
-                    {{ songName }}
-                  </div>
-                </div>
-              </div>
-              <div class="song-meta-large">
-                <span class="artist">{{ (player.songInfo as any)?.singer }}</span>
-                <span
-                  v-if="(player.songInfo as any)?.singer && (player.songInfo as any)?.albumName"
-                  class="divider"
-                >
-                  /
-                </span>
-                <span class="album">{{ (player.songInfo as any)?.albumName }}</span>
-              </div>
+                <ScrollingText class="song-title-large" :text="songName" :active="props.show" :title="songName" />
+                <ScrollingText class="song-meta-large" :text="songSubtitle" :active="props.show" :title="songSubtitle" />
               </PluginRegion>
             </div>
           </div>
@@ -1488,6 +1437,7 @@ const stageContent = computed(() => stageSelected.value ? {...regionContent.valu
       }
 
       .song-info-area {
+        min-width: 0;
         width: 100%;
         display: flex;
         flex-direction: column;
@@ -1499,69 +1449,20 @@ const stageContent = computed(() => stageSelected.value ? {...regionContent.valu
           color: rgba(255, 255, 255, 0.95);
           line-height: 1.2;
           letter-spacing: -0.5px;
-          /* display: -webkit-box; */
-          /* -webkit-line-clamp: 2; */
-          /* -webkit-box-orient: vertical; */
-          /* overflow: hidden; */
           text-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
-
-          &.text-scroll-container {
-            overflow: hidden;
-            white-space: nowrap;
-            position: relative;
-            width: 100%;
-          }
-
-          .text-scroll-wrapper {
-            display: inline-flex;
-            &.animate-scroll {
-              animation: scroll 15s linear infinite;
-            }
-          }
-
-          .text-scroll-item {
-            font-weight: 800;
-            flex-shrink: 0;
-            padding-right: 2rem;
-            display: inline-block;
-          }
         }
 
         .song-meta-large {
           font-size: min(1.5vw, 20px);
-          color: rgba(255, 255, 255, 0.6);
           font-weight: 600;
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          flex-wrap: wrap;
-          opacity: 0.55;
-          .artist {
-            color: v-bind(lightMainColor);
-            filter: brightness(1.2);
-          }
-
-          .divider {
-            opacity: 0.4;
-          }
+          opacity: 0.65;
+          color: v-bind(lightMainColor);
         }
 
         .song-extra-info {
           margin-top: 8px;
         }
       }
-    }
-  }
-
-  @keyframes scroll {
-    0% {
-      transform: translateX(0);
-    }
-    25% {
-      transform: translateX(0);
-    }
-    100% {
-      transform: translateX(-50%);
     }
   }
 

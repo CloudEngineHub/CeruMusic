@@ -5247,15 +5247,6 @@ electron-vite@^5.0.0:
     magic-string "^0.30.19"
     picocolors "^1.1.1"
 
-electron@^45.0.0:
-  version "45.0.0"
-  resolved "https://registry.npmmirror.com/electron/-/electron-45.0.0.tgz#12588906d8c2605835737ecc4901494a1e0f3a26"
-  integrity sha512-yjz4uhMBcO6L5X7CWgRMobf2EMJPnb9j4zuf+nu/TU/6E4Sqfx7fn/a2eACo4qngjml/0JnsoZhxYroJLxLd2w==
-  dependencies:
-    "@electron-internal/extract-zip" "^1.0.1"
-    "@electron/get" "^5.0.0"
-    "@types/node" "^24.9.0"
-
 elementtree@^0.1.6, elementtree@~0.1.6:
   version "0.1.7"
   resolved "https://registry.npmmirror.com/elementtree/-/elementtree-0.1.7.tgz#9ac91be6e52fb6e6244c4e54a4ac3ed8ae8e29c0"
@@ -11415,13 +11406,13 @@ zwitch@^2.0.4:
     gl-matrix "4.0.0-beta.2"
     vitest "^4.1.10"
 
-"@shiqianjiang/ceru-plugin-core@3.0.1":
-  version "3.0.1"
-  resolved "https://registry.npmjs.org/@shiqianjiang/ceru-plugin-core/-/ceru-plugin-core-3.0.1.tgz#45e7a3850348d8a3a6cadd002b58b39d87c8c01b"
-  integrity sha512-eHR5E0GcdL4G7qgQva+D+tROrI4AthOdUBbxPuYcr2EtWvDMfh7+jX6x33haO1CXg7Nat72uYwFjlFQozHrT1A==
+"@shiqianjiang/ceru-plugin-core@3.1.0":
+  version "3.1.0"
+  resolved "https://registry.npmjs.org/@shiqianjiang/ceru-plugin-core/-/ceru-plugin-core-3.1.0.tgz#cdcd8f2a016403c42f08d8f584ccf225c17f91f3"
+  integrity sha512-W7Waih0fH+n/LhtJ0zTBamVVgoP2F8tAB4lEhEfa3yDnkPBuLBMeGeIm+j/8iTnVb8gyFGrdJ6EdKgc1/gT1Cw==
   dependencies:
-    "@shiqianjiang/ceru-plugin-issuer" "3.0.1"
-    "@shiqianjiang/ceru-plugin-sdk" "3.0.1"
+    "@shiqianjiang/ceru-plugin-issuer" "3.1.0"
+    "@shiqianjiang/ceru-plugin-sdk" "3.1.0"
     axios "^1.13.2"
     semver "^7.7.0"
     socket.io-client "^4.8.3"
@@ -11436,12 +11427,12 @@ zwitch@^2.0.4:
     acorn "^8.18.0"
     ajv "^8.20.0"
 
-"@shiqianjiang/ceru-plugin-issuer@3.0.1":
-  version "3.0.1"
-  resolved "https://registry.npmjs.org/@shiqianjiang/ceru-plugin-issuer/-/ceru-plugin-issuer-3.0.1.tgz#e5ec06ba421b69b13bf4f53c89d01c12fcb54518"
-  integrity sha512-kucKWllYp6OEvMINP0snNMC6zxd8aWg1ES/AErewDxU7NUqslc5ghWMCDo+mMe/iIkDUm4Q31zOghN4dRpJXaA==
+"@shiqianjiang/ceru-plugin-issuer@3.1.0":
+  version "3.1.0"
+  resolved "https://registry.npmjs.org/@shiqianjiang/ceru-plugin-issuer/-/ceru-plugin-issuer-3.1.0.tgz#7c38d589695e39f79c4afd06dced148d3879e6c8"
+  integrity sha512-21lotPPRCvygPr723y1jx1glelauD6CR4TWLglFscUQaeMhKSB8i2K+mq65k8kRG38dwIxvD1KuFT2gXYABM3A==
   dependencies:
-    "@shiqianjiang/ceru-plugin-sdk" "3.0.1"
+    "@shiqianjiang/ceru-plugin-sdk" "3.1.0"
     acorn "^8.18.0"
     ajv "^8.20.0"
     semver "^7.7.0"
@@ -11457,10 +11448,10 @@ zwitch@^2.0.4:
     fflate "^0.8.2"
     json5 "^2.2.3"
 
-"@shiqianjiang/ceru-plugin-sdk@3.0.1":
-  version "3.0.1"
-  resolved "https://registry.npmjs.org/@shiqianjiang/ceru-plugin-sdk/-/ceru-plugin-sdk-3.0.1.tgz#0ab5ddd8b9ce212d13f680a9d103adb7c5e90d4b"
-  integrity sha512-Z0Mu1nmJjoaHIpDqbLZWQ+tdw9O1PK45sIm6TFlbJzbeFAz9uG6HEdjHCalsJBKBddjwU5pQhLciZUljDJUBMg==
+"@shiqianjiang/ceru-plugin-sdk@3.1.0":
+  version "3.1.0"
+  resolved "https://registry.npmjs.org/@shiqianjiang/ceru-plugin-sdk/-/ceru-plugin-sdk-3.1.0.tgz#4ac35c1b10a816cd090dd3c31059013b619a5606"
+  integrity sha512-SWjfaxXXZ+qepE6LSZd3hu+pZVP8aeaJqFlI/WQ2qG3oCYbZ1UBbeqnqxrvGa2bJ9c3/xEjBrkOtP7WbWewWYQ==
   dependencies:
     "@types/lodash" "^4.17.25"
     buffer "^6.0.3"
@@ -11499,7 +11490,7 @@ zwitch@^2.0.4:
     fflate "^0.8.2"
     json5 "^2.2.3"
 
-electron@^45.3.2, electron@>=13.0.0:
+electron@^45.3.2:
   version "45.3.2"
   resolved "https://registry.npmmirror.com/electron/-/electron-45.3.2.tgz"
   integrity sha512-bPO0MMvJCdKdPfXgd3ES8zupu+ocr6XmSuRGwyZazTiigTz8jE7rwukSkck0iomS6UZeFuCwzu0uanMD/D34uw==

@@ -38,7 +38,7 @@ import {
   type PluginDrawerSchema
 } from '@common/pluginDrawer'
 import { PluginStorage } from '../storage'
-import { protectPluginFrames } from '../webDrawer'
+import { protectPluginFrames, registerSurfaceDocument, forgetSurfaceDocument } from '../webDrawer'
 import { publishPluginSurface, publishPluginAccountChanged } from '../uiBridge'
 import type { PluginWebDrawerSession, PluginVisibleSession } from '@common/pluginDrawer'
 import { registerPlaybackRequest } from '../playbackRequests'
@@ -104,7 +104,7 @@ const SERVICE_CAPABILITIES = {
     methods: ['getState', 'join', 'leave', 'requestTrack'],
     permissionGroups: ['roomsRead', 'roomsControl']
   },
-  devices: { methods: ['list', 'select'], permissionGroups: ['devices'] },
+  devices: { methods: ['list', 'select', 'refreshDlna', 'disconnectDlna'], permissionGroups: ['devices'] },
   ai: { methods: ['generate'], permissionGroups: ['ai'] },
   tasks: { methods: ['schedule', 'cancel'], permissionGroups: ['background'] }
 } as const
@@ -165,6 +165,21 @@ export default class DesktopPluginHost {
       accountQr?: { state: JsonObject; cancel: () => void }
     }
   >()
+  private recentCalls: { time: number; method: string; origin?: string }[] = []
+  private noteCall(method: string, address?: string) {
+    let origin: string | undefined
+    if (typeof address === 'string') {
+      try {
+        const url = new URL(address)
+        if (url.protocol === 'http:' || url.protocol === 'https:') origin = url.origin
+      } catch {}
+    }
+    if (this.recentCalls.length === 20) this.recentCalls.shift()
+    this.recentCalls.push({ time: Date.now(), method: method.slice(0, 128), origin })
+  }
+  runtimeDiagnostics() {
+    return { guests: this.listGuests(), calls: this.recentCalls.slice().reverse() }
+  }
   private surfaceStates = new Map<string, any>()
   private initialView?: Promise<void>
   private requests = new Map<string, Set<AbortController>>()
@@ -327,6 +342,7 @@ export default class DesktopPluginHost {
         ),
       authorize: (key, name) => this.permissions.authorize(key ?? '', name),
       rpc: (method, data, signal) => this.rpc(method, data, signal),
+      recordRpc: (method, data) => this.noteCall(method, method === 'http.request' ? data?.url : undefined),
       event: (type, data) => this.onWorkerEvent(type, data),
       operationState: async (signal) => {
         const can = (name: string) =>
@@ -363,10 +379,14 @@ export default class DesktopPluginHost {
         authorize: (guest, permission) =>
           callPluginUI(this.pluginId!, 'ui.permissions.request', {
             pluginName: guest.name + '（子插件）',
-            title: permission === 'network' ? '访问公网服务' : '访问局域网与本机服务',
+            title: permission === 'plugin.invoke' ? '调用此兼容插件公开给子插件的动作' : permission === 'network' ? '访问公网服务' : '访问局域网与本机服务',
             description: '此授权仅属于该子插件，不与兼容环境或其他音源共享。'
           }),
-        request: runtime.requestNetwork,
+        invokePlugin: (action, input, signal) => this.invokeV2Action(action, input, signal),
+        request: (input, allowPrivate, signal) => {
+          this.noteCall('guest.http.request', input?.url)
+          return runtime.requestNetwork(input, allowPrivate, signal)
+        },
         changed: () => {
           pluginChanged(
             runtime.descriptor.runtime === 3
@@ -1079,7 +1099,8 @@ export default class DesktopPluginHost {
         service,
         version: '1.0.0',
         available: true,
-        methods: [...capability.methods],
+        methods: service === 'devices' && this.runtime?.descriptor.runtime !== 3
+          ? ['list', 'select'] : [...capability.methods],
         permissionGroups: [...capability.permissionGroups]
       }))
       if (method.endsWith('.list')) return entries
@@ -1281,8 +1302,10 @@ export default class DesktopPluginHost {
     }
     if (method.startsWith('services.devices.')) {
       const name = method.slice('services.devices.'.length)
+      if ((name === 'refreshDlna' || name === 'disconnectDlna') && this.runtime?.descriptor.runtime !== 3)
+        throw Error('此设备操作需要 V3 插件')
       await this.permissions.authorize(
-        data.args?.[name === 'list' ? 0 : 1]?.permissionKey,
+        data.args?.[name === 'list' || name === 'refreshDlna' ? 0 : 1]?.permissionKey,
         'devices.control'
       )
       return this.services.forward(method, data)
@@ -1935,6 +1958,9 @@ export default class DesktopPluginHost {
       const lifecycle = runtime.surface(surfaceId, (action, input, signal) =>
         this.invokeV2Action(action, input, signal)
       )
+      if (web.kind === 'web' && view.kind === 'web' && runtime.descriptor.runtime === 3) {
+        web.documentUrl = registerSurfaceDocument(sessionId, web.html)
+      }
       this.webSessions.set(sessionId, { web, props: mountProps, overlay, release, lifecycle })
       return web
     } catch (error) {
@@ -1987,6 +2013,7 @@ export default class DesktopPluginHost {
     const web = this.webSessions.get(sessionId)
     if (web?.web.surfaceId === surfaceId) {
       this.webSessions.delete(sessionId)
+      if (web.web.kind === 'web') forgetSurfaceDocument(web.web.documentUrl)
       web.accountQr?.cancel()
       web.release()
       publishPluginSurface(this.pluginId!, sessionId, undefined)

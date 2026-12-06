@@ -1,3 +1,4 @@
+import { useDlnaStore } from '@renderer/store/dlna'
 import { desktopBridge } from '@renderer/services/desktopBridge'
 import { songKey, selectSong, restoredSong, durationMilliseconds } from '@common/musicItem'
 import { ref, toRaw, watch } from 'vue'
@@ -102,6 +103,18 @@ const getListenTogetherStore = async () => {
   return cachedLtStore
 }
 
+async function restorePosition() {
+  if (!Audio.value.audio || pendingRestorePosition <= 0 ||
+      pendingRestoreSongId !== userInfo.value.lastPlaySongKey) return
+  const seconds = pendingRestorePosition
+  pendingRestorePosition = 0
+  pendingRestoreSongId = null
+  setCurrentTime(seconds)
+  Audio.value.audio.currentTime = seconds
+  const dlna = useDlnaStore()
+  if (dlna.currentDevice) await dlna.seek(seconds)
+}
+
 const handlePlay = (pluginId?: string, system = false) =>
   runTransport('player.resume', () => resumePlayback(pluginId), pluginId, system)
 const resumePlayback = async (pluginId?: string) => {
@@ -137,12 +150,7 @@ const resumePlayback = async (pluginId?: string) => {
       if (Audio.value.audio) {
         await waitForAudioReady(Audio.value.audio)
       }
-      setCurrentTime(pendingRestorePosition)
-      if (Audio.value.audio) {
-        Audio.value.audio.currentTime = pendingRestorePosition
-      }
-      pendingRestorePosition = 0
-      pendingRestoreSongId = null
+      await restorePosition()
     }
     const startResult = start()
     if (startResult && typeof (startResult as any).then === 'function') {
@@ -215,6 +223,7 @@ const playSong = (song:SongList, options:PlayOptions = {}):Promise<void> => {
   const intent = ++playIntent
   return runPlay(song,localUserStore.list,options.pluginId,async selected => {
     if (intent!==playIntent) return
+    if (localUserStore.nextQueuedSong) localUserStore.consumeQueuedSong(selected)
     options.beforePlay?.(selected)
     if (!options.fromFailure) resetPlaybackFailures()
     await playSelectedSong(selected, options, intent)
@@ -406,7 +415,7 @@ const playSelectedSong = async (song: SongList, options: PlayOptions, intent: nu
       const audio = Audio.value.audio
       if (!audio) throw new Error('音频元素未初始化')
       reloadPlaybackUrl(url)
-      return waitForAudioReady(audio, controller.signal)
+      return waitForAudioReady(audio, controller.signal).then(() => audio.duration)
     }
     const loaded = await fallback.load(load)
     if (!current()) return
@@ -712,6 +721,7 @@ const resolveNextSong = ({
  * - 列表为空返回 null
  */
 const atQueueEnd = () => {
+  if (localUserStore.nextQueuedSong) return false
   if (playMode.value === PlayMode.SINGLE || !list.value.length || cachedLtStore?.isInRoom) return false
   const current = pendingSongId ?? userInfo.value.lastPlaySongKey ?? songKey(restoredSong(list.value,userInfo.value,useGlobalPlayStatusStore().player.songInfo as SongList))
   const tail = playMode.value === PlayMode.RANDOM ? shuffleOrder.value.at(-1) : songKey(list.value[list.value.length-1])
@@ -719,6 +729,7 @@ const atQueueEnd = () => {
 }
 
 const getNextSong = (): SongList | null => {
+  if (localUserStore.nextQueuedSong) return localUserStore.nextQueuedSong
   if (interceptsQueueEnd() && atQueueEnd()) return null
   if (
     playMode.value === PlayMode.RANDOM &&
@@ -732,6 +743,7 @@ const getNextSong = (): SongList | null => {
 }
 
 const resolvePlaybackAdvance = (respectSingleMode: boolean, fromSongKey?: string) => {
+  if (localUserStore.nextQueuedSong) return localUserStore.nextQueuedSong
   if (playMode.value !== PlayMode.RANDOM || (!interceptsShuffle() && !pendingShuffle))
     return resolveNextSong({respectSingleMode, rebuildShuffleOnWrap:true, fromSongKey})
   return resolveHookedShuffleAdvance(respectSingleMode, fromSongKey)
@@ -840,8 +852,9 @@ const playNextAutoNow = async (selected?: SongList) => {
   }
   if (list.value.length === 0) return
   try {
-    if (selected) {
-      await playSong(selected)
+    const next = selected ?? localUserStore.nextQueuedSong
+    if (next) {
+      await playSong(next)
       return
     }
     if (playMode.value === PlayMode.SINGLE && userInfo.value.lastPlaySongId) {
@@ -850,10 +863,7 @@ const playNextAutoNow = async (selected?: SongList) => {
         userInfo.value.lastPlaySongKey || userInfo.value.lastPlaySongId!
       )
       if (currentSong) {
-        setCurrentTime(0)
-        if (Audio.value.audio) {
-          Audio.value.audio.currentTime = 0
-        }
+        await applySeek(0)
         const startResult = start()
         if (startResult && typeof (startResult as any).then === 'function') {
           await startResult
@@ -963,15 +973,31 @@ const setVolume = (percent: number, pluginId?: string, system = false) => {
   if (!Number.isFinite(percent) || percent < 0 || percent > 100) throw Error('音量超出范围')
   return runAdjustment('player.setVolume', { volume: percent / 100 }, value => controlAudio.setVolume(Math.round(value.volume * 100)), pluginId, system)
 }
+// A user-selected quality has its own rollback. During the reload, the old
+// song's media-error listener would independently change sources or advance.
+export async function replacePlaybackQuality(url: string, sameTrack: () => boolean, validate?: (duration: number) => void) {
+  const intent = playIntent
+  const current = () => intent === playIntent && sameTrack()
+  const audio = Audio.value.audio
+  const recover = currentPlaybackErrorHandler
+  if (audio && recover) audio.removeEventListener('error', recover)
+  try {
+    return await useDlnaStore().replaceQualitySource(url, current, validate)
+  } finally {
+    if (audio && recover && current() && audio === Audio.value.audio && recover === currentPlaybackErrorHandler)
+      audio.addEventListener('error', recover, { once: true })
+  }
+}
+
 const seekTo = (time: number, pluginId?: string, system = false) => {
   const positionMs = Math.round(time * 1000)
   if (!Number.isSafeInteger(positionMs) || positionMs < 0) throw Error('无效的播放位置')
   const intent = playIntent, currentUrl = Audio.value.url
   return runAdjustment('player.seek', { positionMs }, value => {
-    if (playIntent === intent && Audio.value.url === currentUrl) applySeek(value.positionMs / 1000)
+    return playIntent === intent && Audio.value.url === currentUrl ? applySeek(value.positionMs / 1000) : undefined
   }, pluginId, system)
 }
-const applySeek = (time: number) => {
+const applySeek = async (time: number) => {
   cancelPendingAutoNext()
   /* 一起听:用同步缓存的 store 引用判断;若有控制权则发命令,等 SYNC 回来再 seek 本地。
    * 第一次进房的极短窗口内 cachedLtStore 可能尚未填充 —— 此时按非房间逻辑直接 seek
@@ -981,6 +1007,12 @@ const applySeek = (time: number) => {
       cachedLtStore.seek(time)
     }
     return
+  }
+  const dlna = useDlnaStore()
+  if (dlna.currentDevice) {
+    const intent = playIntent
+    const url = Audio.value.url
+    if (!(await dlna.seek(time)) || intent !== playIntent || url !== Audio.value.url) return
   }
   setCurrentTime(time)
   if (Audio.value.audio) {
@@ -1068,16 +1100,7 @@ const installPlayback = async () => {
   }
 
   unsubscribeRestorePosition = controlAudio.subscribe('canplay', () => {
-    if (
-      pendingRestoreSongId !== userInfo.value.lastPlaySongKey ||
-      pendingRestorePosition <= 0 ||
-      !Audio.value.audio
-    )
-      return
-    Audio.value.audio.currentTime = pendingRestorePosition
-    Audio.value.currentTime = pendingRestorePosition
-    pendingRestorePosition = 0
-    pendingRestoreSongId = null
+    void restorePosition().catch(error => MessagePlugin.warning(error.message))
   })
 
   // 注册插件限流监听（绑定到生命周期，避免重复注册）
@@ -1162,10 +1185,7 @@ const installPlayback = async () => {
           if (savedPosition && Audio.value.audio) {
             await waitForAudioReady(Audio.value.audio)
             if (selectionSequence !== restoreSelection || !playbackInstalled) return
-            Audio.value.currentTime = savedPosition
-            Audio.value.audio.currentTime = savedPosition
-            pendingRestorePosition = 0
-            pendingRestoreSongId = null
+            await restorePosition()
           }
         } catch (error) {
           // Retain the saved position for a later play attempt; never wait on an empty src.

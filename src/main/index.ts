@@ -46,7 +46,7 @@ import { initHotkeyService } from './services/hotkeys'
 import { deepLinkRouter } from './router'
 import { accountOAuthCallbacks } from './services/plugin/accounts/oauth'
 import { thumbarService } from './services/thumbarService'
-import { nativeMediaService } from './services/nativeMediaService'
+import { nativeMediaService, canLoadNativeMedia } from './services/nativeMediaService'
 import { registerWindowsAumid } from './services/windowsAumid'
 import { setupDeepLinks, bufferEarlyDeepLink } from './router/routes'
 import { getPendingDeepLinks, acknowledgeDeepLink, enqueueDeepLink } from './router/pendingLinks'
@@ -163,12 +163,14 @@ process.on('uncaughtException', (error: any) => {
 // 会话；单靠渲染端清 `navigator.mediaSession.metadata` 是清不掉的，结果系统
 // 里会同时出现两张卡片（本项目原生 SMTC + Chromium 的）。
 //
-// 这里关掉 Chromium 的 HardwareMediaKeyHandling 与 MediaSessionService，
-// 媒体键与系统卡片统一由 native/external-media-integration 原生模块负责。
+// 但只有原生模块确实可加载时才关闭 Chromium 会话；否则（未编译 / ABI 不匹配）
+// 保留它作为回退，避免原生探测失败后系统媒体卡片整次运行空白（#147）。
 // 必须在 app ready 之前调用才生效。
-// 注：代价是渲染端的 navigator.mediaSession 回落通道失效 —— 但无原生模块时
-// 主进程会打日志提示，且 CeruMusic 当前所有发布平台都有原生实现。
-app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaSessionService')
+if (canLoadNativeMedia()) {
+  app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaSessionService')
+} else {
+  console.warn('[emi] 原生媒体模块不可用，保留 Chromium 媒体会话作为回退')
+}
 
 // 注册自定义协议
 if (process.defaultApp) {
@@ -407,6 +409,7 @@ function toggleAppFullScreen(win: BrowserWindow | null): void {
 
 import { downloadManager } from './services/DownloadManager'
 import pluginService from './services/plugin/index'
+import { readSurfaceDocument } from './services/plugin/webDrawer'
 import { bindWindowLifecycle, bindSystemLifecycle, createQuitGate } from './services/plugin/lifecycle'
 import musicSdkService, { resolveDownloadUrl } from './services/musicSdk/service'
 import { musicCacheService } from './services/musicCache'
@@ -513,6 +516,8 @@ function createWindow(): void {
     minWidth: 1100,
     minHeight: 670,
     show: false,
+    // 首帧底色跟随系统深浅色，避免深色模式下窗口显示前的白底（首帧白闪）
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#242424' : '#ffffff',
     center: !savedBounds, // 如果有保存的位置，则不居中
     autoHideMenuBar: true,
     titleBarStyle: 'hidden' as const,
@@ -681,14 +686,6 @@ function createWindow(): void {
     } catch (e) {
       console.warn('[thumbar] init failed:', e)
     }
-
-    // 系统媒体控件原生集成（SMTC / MPRIS / NowPlayingInfoCenter）——
-    // 加载失败时内部自动降级为浏览器 mediaSession，不影响播放。
-    try {
-      nativeMediaService.init(mainWindow!)
-    } catch (e) {
-      console.warn('[emi] init failed:', e)
-    }
   })
 
   // IPC：window-toggle-fullscreen 通过 events/index.ts 转发到这里
@@ -782,6 +779,15 @@ function createWindow(): void {
     }
   )
 
+  // 系统媒体控件原生集成（SMTC / MPRIS / NowPlayingInfoCenter）必须在渲染进程
+  // 加载前初始化：渲染端挂载即会探测 `emi:is-available`，晚于页面加载会命中
+  // “No handler registered” 启动竞态（#147）。初始化失败时内部自动降级。
+  try {
+    void nativeMediaService.init(win)
+  } catch (e) {
+    console.warn('[emi] init failed:', e)
+  }
+
   // HMR for renderer base on electron-vite cli.
   // Load the remote URL for development or the local html file for production.
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
@@ -801,6 +807,7 @@ registerAutoUpdateEvents()
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
 protocol.registerSchemesAsPrivileged([
+  { scheme: 'ceru-plugin', privileges: { standard: true, secure: true } },
   { scheme: 'ceru-media', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true } },
   { scheme: 'ceru-local', privileges: { standard: true, secure: true, stream: true } },
   { scheme: 'ceru-cover', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }
@@ -811,6 +818,7 @@ app.whenReady().then(async () => {
   protocol.handle('ceru-media', request => pluginMedia.handle(request, rendererOrigin))
   app.once('will-quit', () => pluginMedia.dispose())
   protocol.handle('ceru-local', openLocalMedia)
+  protocol.handle('ceru-plugin', readSurfaceDocument)
   protocol.handle('ceru-cover', createCoverHandler(url => musicCacheService.resolveCoverUrl(url), is.dev ? process.env.ELECTRON_RENDERER_URL : undefined))
   // 尽早挂上跨域放宽 —— 首屏的通知卡片 / 插件 iframe 就要用(详见 services/iframeEmbed)
   allowCrossOriginEmbeds()
@@ -888,7 +896,8 @@ app.whenReady().then(async () => {
   // 系统音频采集 - 媒体权限授权流程
   // 渲染端必须先调用 system-audio:prepare-capture 拿一次性令牌，否则 PermissionRequest 会被拒
   const mainSession = session.defaultSession
-  mainSession.setPermissionCheckHandler((webContents, permission) => {
+  mainSession.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
+    if (requestingOrigin.startsWith('ceru-plugin:')) return false
     if (permission === 'media') {
       if (!webContents || !isMainWindowWebContents(webContents)) {
         return false
@@ -897,7 +906,8 @@ app.whenReady().then(async () => {
     }
     return true
   })
-  mainSession.setPermissionRequestHandler((webContents, permission, callback) => {
+  mainSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    if (details.requestingUrl.startsWith('ceru-plugin:')) return callback(false)
     if (permission === 'media') {
       if (!webContents || !isMainWindowWebContents(webContents)) {
         callback(false)

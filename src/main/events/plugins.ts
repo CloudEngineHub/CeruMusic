@@ -1,4 +1,5 @@
 import { app, dialog, ipcMain } from 'electron'
+import { registerPluginMarket } from './pluginMarket'
 import {join} from 'node:path'
 import { DeveloperEntries } from '../services/plugin/devMode'
 import { loadSkinPreferences, saveSkinChoice, saveRegionChoice, saveSkinSetting, type SkinChoice } from '../services/plugin/skinChoice'
@@ -56,6 +57,7 @@ function assertHostEventPayloadSize(name: string, value: unknown): void {
 }
 
 export default function InitPluginService() {
+  registerPluginMarket()
   ipcMain.handle('plugin:link-dispatch', (event,url) => {
     assertMainWindowRequest(event,'只有主界面可以处理链接')
     if(!publicLink(url))throw Error('无效的公开链接')
@@ -414,6 +416,7 @@ export default function InitPluginService() {
   ipcMain.handle('plugin:guest-import', (_event, pluginId, adapterId, url) =>
     guestHost(pluginId).importGuest(adapterId, url)
   )
+  ipcMain.handle('plugin:runtime-diagnostics', (_event, pluginId) => pluginService.getPluginById(pluginId)?.runtimeDiagnostics() ?? { guests: [], calls: [] })
   ipcMain.handle('plugin:guest-list', (_event, pluginId) => pluginService.listGuests(pluginId))
   ipcMain.handle('plugin:guest-select', (_event, pluginId, guestId) =>
     pluginService.selectGuest(pluginId, guestId)
